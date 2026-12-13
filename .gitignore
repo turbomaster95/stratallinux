@@ -1,0 +1,5 @@
+/strata-init
+/strat
+/stratbd
+/strata-ctl
+*.o

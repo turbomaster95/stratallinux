@@ -1,0 +1,8 @@
+.git
+.gitignore
+*.o
+strat
+strata-init
+strata-ctl
+stratbd
+*.zip
