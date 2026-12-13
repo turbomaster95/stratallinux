@@ -11,19 +11,15 @@ extern char **environ;
 int main(int argc, char **argv) {
     struct strata_config cfg;
     char path[STRATA_PATH_MAX], name[STRATA_NAME_MAX], target[STRATA_PATH_MAX], cwd[STRATA_PATH_MAX];
-    const char *cmd, *base;
+    const char *cmd, *base, *bin_path = getenv("STRATA_BIN_PATH");
     int verify = 0, invoked_as_stub = 0;
     size_t i, rootlen;
-    if (strstr(argv[0], "/run/strata/bin/") == argv[0] || strcmp(argv[0], "/run/strata/bin") == 0) {
-        base = strrchr(argv[0], '/');
-        cmd = base ? base + 1 : argv[0];
-        invoked_as_stub = 1;
-        if (!*cmd || strcmp(cmd, "bin") == 0) { fprintf(stderr, "strat: invalid stub invocation\n"); return 2; }
-    } else {
+    if (!bin_path || !*bin_path) bin_path = "/run/strata/bin";
+    { size_t bin_len = strlen(bin_path); if (strncmp(argv[0], bin_path, bin_len) == 0 && argv[0][bin_len] == '/' && argv[0][bin_len + 1]) { base = argv[0] + bin_len + 1; cmd = base; invoked_as_stub = 1; if (!strata_valid_name(cmd)) { fprintf(stderr, "strat: invalid stub invocation\n"); return 2; } } else {
         if (argc < 2) { fprintf(stderr, "usage: strat [verify] <command> [args...]\n"); return 2; }
         if (strcmp(argv[1], "verify") == 0) { verify = 1; if (argc != 3) { fprintf(stderr, "usage: strat verify <command>\n"); return 2; } cmd = argv[2]; }
         else cmd = argv[1];
-    }
+    } }
     if (strata_load_config(getenv("STRATA_CONFIG") ? getenv("STRATA_CONFIG") : STRATA_CONFIG_PATH, &cfg) < 0) { perror("strat: configuration"); return 2; }
     if (strata_resolve(&cfg, cmd, path, sizeof(path), name, sizeof(name)) < 0) {
         if (verify) { fprintf(stderr, "command not found\n"); return 1; }

@@ -1,3 +1,4 @@
+
 #include "strata.h"
 #include <errno.h>
 #include <stdio.h>
@@ -5,8 +6,11 @@
 #include <string.h>
 #include <sys/socket.h>
 #include <sys/un.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #include <limits.h>
+
+static const char *command_dirs[] = { "bin", "sbin", "usr/bin", "usr/sbin", "." };
 
 int strata_valid_name(const char *s) {
     size_t i;
@@ -78,27 +82,49 @@ int strata_load_config(const char *path, struct strata_config *cfg) {
     return 0;
 }
 
+static int executable_in_root(const struct stratum *s, const char *cmd, char *candidate, size_t candidate_size) {
+    struct stat st;
+    char *root_real, *file_real;
+    size_t root_len, i;
+    int found = 0;
+    for (i = 0; i < sizeof(command_dirs) / sizeof(command_dirs[0]); ++i) {
+        int n;
+        if (strcmp(command_dirs[i], ".") == 0) n = snprintf(candidate, candidate_size, "%s/%s", s->root, cmd);
+        else n = snprintf(candidate, candidate_size, "%s/%s/%s", s->root, command_dirs[i], cmd);
+        if (n < 0 || (size_t)n >= candidate_size) continue;
+        if (access(candidate, X_OK) < 0 || stat(candidate, &st) < 0 || !S_ISREG(st.st_mode)) continue;
+        found = 1;
+        break;
+    }
+    if (!found) return 0;
+    root_real = realpath(s->root, NULL);
+    file_real = realpath(candidate, NULL);
+    if (!root_real || !file_real) { free(root_real); free(file_real); return 0; }
+    root_len = strlen(root_real);
+    if (strncmp(file_real, root_real, root_len) != 0 || file_real[root_len] != '/') { free(root_real); free(file_real); errno = EACCES; return 0; }
+    if (strlen(file_real) >= candidate_size) { free(root_real); free(file_real); errno = ENAMETOOLONG; return 0; }
+    strcpy(candidate, file_real);
+    free(root_real);
+    free(file_real);
+    return 1;
+}
+
 int strata_resolve(const struct strata_config *cfg, const char *cmd, char *out, size_t outsz, char *stratum, size_t stratum_sz) {
-    size_t i, j;
-    int best;
-    char rel[STRATA_PATH_MAX];
-    if (!cmd || !*cmd || strchr(cmd, '/') || strstr(cmd, "..")) { errno = EINVAL; return -1; }
-    best = INT_MAX;
+    size_t i;
+    int best = INT_MAX;
+    char candidate[STRATA_PATH_MAX];
+    if (!cfg || !out || !stratum || !outsz || !stratum_sz || !strata_valid_name(cmd) || strchr(cmd, '/') || strcmp(cmd, ".") == 0 || strcmp(cmd, "..") == 0) { errno = EINVAL; return -1; }
     for (i = 0; i < cfg->count; ++i) {
         const struct stratum *s = &cfg->strata[i];
         if (!s->enabled || !s->root[0] || s->priority > best) continue;
-        if (snprintf(rel, sizeof(rel), "%s/%s", s->root, cmd) >= (int)sizeof(rel)) continue;
-        if (access(rel, X_OK) == 0) {
-            if (s->priority < best) best = s->priority;
-        }
+        if (executable_in_root(s, cmd, candidate, sizeof(candidate)) && s->priority < best) best = s->priority;
     }
     if (best == INT_MAX) { errno = ENOENT; return -1; }
-    for (j = 0; j < cfg->count; ++j) {
-        const struct stratum *s = &cfg->strata[j];
-        if (!s->enabled || s->priority != best) continue;
-        if (snprintf(rel, sizeof(rel), "%s/%s", s->root, cmd) >= (int)sizeof(rel)) continue;
-        if (access(rel, X_OK) == 0) {
-            if (snprintf(out, outsz, "%s", rel) >= (int)outsz || snprintf(stratum, stratum_sz, "%s", s->name) >= (int)stratum_sz) { errno = ENAMETOOLONG; return -1; }
+    for (i = 0; i < cfg->count; ++i) {
+        const struct stratum *s = &cfg->strata[i];
+        if (!s->enabled || s->priority != best || !s->root[0]) continue;
+        if (executable_in_root(s, cmd, candidate, sizeof(candidate))) {
+            if (snprintf(out, outsz, "%s", candidate) >= (int)outsz || snprintf(stratum, stratum_sz, "%s", s->name) >= (int)stratum_sz) { errno = ENAMETOOLONG; return -1; }
             return 0;
         }
     }
